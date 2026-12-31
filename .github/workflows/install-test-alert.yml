@@ -15,9 +15,11 @@ jobs:
     if: github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-24.04
     steps:
-      - name: Retry on fresh machines
+      - name: Retry on fresh machines after ten minutes
         if: github.event.workflow_run.run_attempt < 3
-        run: gh run rerun "$RUN" --failed
+        run: |
+          sleep 600
+          gh run rerun "$RUN" --failed
       - name: Tell Discord after the third failure
         if: github.event.workflow_run.run_attempt >= 3
         env:
