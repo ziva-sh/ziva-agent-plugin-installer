@@ -1,0 +1,24 @@
+# Linux build environment pinned to the oldest distro we support.
+#
+# Building against Ubuntu 20.04's glibc 2.31 sets the runtime floor for the
+# shipped binary. eframe's winit/glow backends and rfd's xdg-portal backend
+# dlopen X11/Wayland/EGL/DBus at runtime rather than linking them, so no GUI
+# development packages are needed here and the binary stays portable.
+FROM ubuntu:20.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y \
+    curl \
+    ca-certificates \
+    build-essential \
+    libfontconfig1-dev \
+    libfreetype6-dev \
+    cmake \
+    pkg-config \
+    binutils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+ENV PATH="/root/.cargo/bin:${PATH}"
+
+WORKDIR /src

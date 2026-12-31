@@ -1,0 +1,94 @@
+[package]
+name = "ziva-agent-installer"
+version = "0.4.8"
+description = "Ziva Installer"
+authors = ["Ziva.sh"]
+edition = "2021"
+
+[package.metadata.bundle]
+name = "ziva-agent-installer"
+identifier = "sh.ziva.ziva-agent-installer"
+icon = ["resources/icon.png", "resources/icon.icns", "resources/icon.ico"]
+category = "Developer Tool"
+short_description = "Ziva Installer"
+copyright = "Copyright (c) Ziva.sh"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Hashing, unzipping and zstd-decoding the plugin archive are CPU-bound: size-optimizing these
+# crates made a Linux plugin install about 2 s slower to save about 16 KB of binary.
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.release.package.zlib-rs]
+opt-level = 3
+
+[profile.release.package.crc32fast]
+opt-level = 3
+
+[profile.release.package.ruzstd]
+opt-level = 3
+
+[profile.release.package.twox-hash]
+opt-level = 3
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# preserve_order keeps the documented `schemaVersion, ok, status, ...` key order.
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+crc32fast = "1"
+# rustls-backed HTTP: no OpenSSL (vendored or system) anywhere in the tree.
+ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
+# `deflate` only: the default feature set links bzip2/zstd C libraries.
+zip = { version = "9.0", default-features = false, features = ["deflate"] }
+# zlib-rs inflates the plugin archive about twice as fast as the miniz_oxide default, still pure Rust.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+ruzstd = "0.9"
+tar = { version = "0.4", default-features = false }
+
+# GUI-only dependencies. eframe pulls winit/glow, which dlopen X11/Wayland/EGL at
+# runtime rather than link them, so the binary keeps the Ubuntu 20.04 glibc floor.
+egui = "0.30"
+eframe = { version = "0.30", default-features = false, features = [
+  "default_fonts",
+  "glow",
+  "wgpu",
+  "x11",
+  "wayland",
+] }
+# rfd's default xdg-portal backend talks DBus; the gtk3 backend would link GTK.
+# async-std, not tokio: the sync pick_folder() blocks on pollster, so a tokio-flavoured
+# zbus panics with no runtime running (#1194).
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+open = "5"
+# PNG only: the default feature set pulls in a dozen other pure-Rust decoders.
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Already in the tree via epaint; validates a system font face before egui,
+# which panics on one it cannot parse.
+ab_glyph = "0.2"
+# Already in the lockfile; maps system CJK fonts (13-20 MB each) so only the
+# pages egui draws from are read.
+memmap2 = "0.9"
+
+# eframe pins wgpu to ["metal", "webgpu"], so on Windows the wgpu renderer would
+# compile with no backend at all and report "no suitable adapter found". dx12 is what
+# reaches WARP, the software rasterizer every Windows 10+ install ships, which is the
+# only way the UI opens on a machine with no OpenGL 2.0 driver. Linux gets Vulkan
+# without a feature flag and macOS is covered by eframe's own "metal".
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "23.0.1", default-features = false, features = ["dx12"] }
+
+[build-dependencies]
+# Embeds a Windows application manifest (requestedExecutionLevel asInvoker) so
+# the "installer" filename does not trip UAC installer-detection. See build.rs.
+# Build-time only, pure Rust, no C toolchain or resource compiler required.
+embed-manifest = "1"
+
+[dev-dependencies]
+tempfile = "3"

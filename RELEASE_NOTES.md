@@ -1,0 +1,5 @@
+- Mac: installs work again if you don't have Godot. The installer now downloads the right Godot 4.8 for Apple Silicon and Intel Macs. Version 0.4.7 stopped with `GODOT_ASSET_NOT_FOUND`.
+- Windows: if another program, such as an antivirus scanner, is holding a new file, the installer waits up to 15 seconds instead of failing.
+- If you have no Godot project yet, the window opens on "New project" with a name and folder filled in.
+- Another project being open in Godot no longer blocks an install.
+- Windows: projects on a network drive now work.

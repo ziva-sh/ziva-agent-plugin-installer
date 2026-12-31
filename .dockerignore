@@ -1,0 +1,6 @@
+installer-core/target
+.native
+.zig-cache
+zig-out
+dist
+.git

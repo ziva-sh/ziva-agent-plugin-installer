@@ -1,51 +1,72 @@
-# Ziva installer
+# Ziva installer for Godot
 
-This repository hosts the compiled releases of the Ziva installer, the desktop app that installs Ziva into a Godot project. It contains no source code. Ziva is an AI agent that runs inside the Godot editor, made by Zivash Inc. (https://ziva.sh).
+[![Install test](https://github.com/ziva-sh/ziva-agent-plugin-installer/actions/workflows/install-test.yml/badge.svg?branch=main)](https://github.com/ziva-sh/ziva-agent-plugin-installer/actions/workflows/install-test.yml)
 
-## What the installer does
+The Ziva installer is a small app for Windows, macOS and Linux that sets up a Godot project with Ziva, the AI agent for the Godot editor. It finds your copy of Godot or downloads the right one for your computer, opens your project or creates a new one, installs Ziva and opens Godot.
 
-- Lets you pick an existing Godot project or create a new one in an empty folder.
-- Downloads the latest Ziva plugin from https://github.com/ziva-sh/ziva-agent-plugin-godot/releases and, if needed, Godot.
-- Opens the project in Godot with the Ziva panel.
-- Does not upload your project source files.
+Download it: https://ziva.sh/download
 
-## Run it
+The installer's source code is public in this repository. Every day a test installs the released files on fresh Windows, Mac and Linux machines that don't have Godot. The badge above shows the latest result.
 
-Close your project in Godot first.
+<img src=".github/installer-window.png" width="531" alt="The Ziva installer window with a new Godot project filled in">
 
-- macOS: download the installer from https://ziva.sh/download and open it.
-- Windows, in PowerShell:
+## What it changes on your computer
 
-  ```powershell
-  irm https://ziva.sh/install.ps1 | iex
-  ```
+| Where | What |
+| --- | --- |
+| Your project, `addons/ziva_agent` | Ziva. An older copy there is replaced, and put back if the swap fails. Old Ziva folders named `ziva-agent` or `ziva-ai-agent` are removed |
+| Your project, `.godot/extension_list.cfg` | One line, so Godot loads Ziva |
+| New projects only | A folder with a small `project.godot` |
+| Godot's project list | Your project is added |
+| `.ziva/engines/godot` in your user folder | Godot, only if no suitable copy was found |
+| Start menu, Applications folder or app menu | A Godot shortcut, only for a copy of Godot the installer downloaded |
+| Temporary folder | The downloads, deleted afterwards |
 
-- Linux:
+The installer runs without administrator rights. It looks up and downloads releases from GitHub: Ziva from https://github.com/ziva-sh/ziva-agent-plugin-godot and Godot from https://github.com/godotengine/godot. It checks Ziva's SHA-256 and Godot's SHA-512 checksum before unpacking and stops if one is wrong. On a Mac it then removes the "downloaded from the internet" mark from the Ziva folder it installed.
 
-  ```bash
-  curl -fsSL https://ziva.sh/install.sh | bash
-  ```
+## Check your download
 
-These downloads come from this repository's latest release, which has builds for Windows, macOS and Linux on x64 and ARM64: https://github.com/ziva-sh/ziva-agent-plugin-installer/releases/latest
+- Get it from https://ziva.sh/download or from https://github.com/ziva-sh/ziva-agent-plugin-installer/releases. Copies on other download sites are not from us.
+- Windows: right-click the file, then Properties, then Digital Signatures. The signer is Zivash, Inc.
+- Mac: the app is signed by Zivash, Inc. and notarized by Apple.
+- Every system: compare the file's SHA-256 with the one GitHub shows next to it under Releases.
 
-Installing needs no account or paid plan. Full guide, including the manual zip install: https://ziva.sh/docs/installation
+## Command line, for scripts and AI agents
 
-## What it installs
+```
+ziva-agent-installer new my-game --dry-run --output json
+ziva-agent-installer new my-game
+ziva-agent-installer install path/to/project
+```
 
-Ziva works in the Godot editor. It reads your project files, inspects the scene tree, checks editor errors, edits scenes and scripts, runs the game to check its work and fixes the errors it finds.
+`--dry-run` prints the plan and changes nothing in your project. `--output json` prints one JSON result, with an error code if something fails. More options: `ziva-agent-installer help install`.
 
-- Requirements: Godot 4.2 or later; Windows, macOS 13 or newer, or Linux; an internet connection for AI features.
-- Plans: Hobby is free, Basic is $20/month, Pro is $50/month and Ultra is $200/month. Parallel mode and the Playtest Agent are on Pro and Ultra, in Godot only; Parallel mode uses much more plan usage than a normal chat. Details: https://ziva.sh/pricing
-- Use your own Claude Pro/Max or ChatGPT Plus/Pro subscription inside Godot: sign in from Ziva's settings, no API key needed, on every plan including free Hobby (https://ziva.sh/docs/existing-subscriptions).
-- Full feature list: https://github.com/ziva-sh/ziva-agent-plugin-godot#readme
-- Documentation: https://ziva.sh/docs
+## Build it yourself
+
+```
+cargo build --release
+cargo test
+```
+
+You need stable Rust. From version 0.4.8, each release is one commit here with the same version number.
+
+## Which Ziva repository is which
+
+| Repository | What it is |
+| --- | --- |
+| This one | The Ziva installer: the app that sets up Godot and Ziva |
+| https://github.com/ziva-sh/ziva-agent-plugin-godot | Ziva itself, the AI agent in the Godot editor: releases and bug reports |
+
+This repository holds the installer's source code only, not the source code of Ziva.
+
+## Help
+
+- Something stopped you: https://ziva.sh/docs/troubleshooting-installation
+- Bugs: https://github.com/ziva-sh/ziva-agent-plugin-godot/issues
+- What Ziva does with your code: https://ziva.sh/privacy
+- Ziva Discord: https://discord.gg/hFAdBdmWxV
+- Email: hello@ziva.sh
 
 ## License
 
-The installer and Ziva are proprietary software of Zivash, Inc. and are not open source; use is governed by the terms of service at https://ziva.sh/terms. This repository has no license file.
-
-## Support
-
-- Bug reports: https://github.com/ziva-sh/ziva-agent-plugin-godot/issues
-- Ziva Discord - Godot AI agent community: https://discord.gg/hFAdBdmWxV (server page: https://discord.com/servers/ziva-sh-1446999654179934231)
-- Email: hello@ziva.sh
+The installer and Ziva are proprietary software of Zivash, Inc. and are not open source; use is governed by the terms of service at https://ziva.sh/terms.
