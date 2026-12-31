@@ -3,9 +3,6 @@ on:
   workflow_run:
     workflows: [Install test]
     types: [completed]
-permissions:
-  actions: write
-  checks: read
 env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
@@ -13,6 +10,9 @@ env:
 jobs:
   retry-then-alert:
     if: github.event.workflow_run.conclusion == 'failure'
+    permissions:
+      actions: write
+      checks: read
     runs-on: ubuntu-24.04
     steps:
       - name: Retry on fresh machines after ten minutes
@@ -32,3 +32,15 @@ jobs:
           jq -n --arg failures "$failures" --arg run "${{ github.event.workflow_run.html_url }}" \
             '{content: "Ziva installer check failed three times in a row, so new users may not be able to install:\n\($failures)\n\($run)"}' |
             curl -fsS -H "Content-Type: application/json" -d @- "$WEBHOOK"
+  keep-schedule:
+    name: Stop GitHub from pausing the daily test after 60 quiet days
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          quiet=$(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 ))
+          [ "$quiet" -lt 50 ] && exit 0
+          git -c user.name=Ziva -c user.email=hello@ziva.sh commit --allow-empty -m "Keep the daily install test running"
+          git push

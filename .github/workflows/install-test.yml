@@ -1,6 +1,10 @@
 name: Install test
 run-name: Install the published installer on machines without Godot
 on:
+  schedule:
+    - cron: "37 13 * * *"
+  release:
+    types: [published]
   workflow_dispatch:
 permissions:
   contents: read
