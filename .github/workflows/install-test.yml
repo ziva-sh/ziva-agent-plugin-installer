@@ -23,9 +23,9 @@ jobs:
           - { name: Linux ARM, runner: ubuntu-24.04-arm, file: linux-arm64.zip }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
     steps:
       - name: Install Godot and Ziva into a new project
+        timeout-minutes: 10
         run: |
           gh release download -R "$GITHUB_REPOSITORY" -p "*-${{ matrix.file }}"
           case "${{ matrix.file }}" in *.zip) unzip -q ./*.zip; rm ./*.zip ;; esac

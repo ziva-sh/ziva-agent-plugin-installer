@@ -27,7 +27,7 @@ jobs:
         run: |
           failures=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.conclusion == "failure") | [.id, .name] | @tsv' |
             while IFS=$'\t' read -r id name; do
-              echo "- $name: $(gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '[.[] | select(.title) | .message] | join("; ")')"
+              echo "- $name: $(gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '[.[] | select(.title != "") | .message] | join("; ")')"
             done)
           jq -n --arg failures "$failures" --arg run "${{ github.event.workflow_run.html_url }}" \
             '{content: "Ziva installer check failed three times in a row, so new users may not be able to install:\n\($failures)\n\($run)"}' |
