@@ -60,6 +60,7 @@ You need stable Rust. From version 0.4.8, each release is one commit here with t
 | --- | --- |
 | This one | The Ziva installer: the app that sets up Godot and Ziva |
 | https://github.com/ziva-sh/ziva-agent-plugin-godot | Ziva itself, the AI agent in the Godot editor: releases and bug reports |
+| https://github.com/ziva-sh/godot-mcp | Ziva Godot MCP: connects Claude Code and Codex to Godot, so your agent can run your game and edit it |
 
 This repository holds the installer's source code only, not the source code of Ziva.
 
