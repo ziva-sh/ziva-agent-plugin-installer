@@ -1,0 +1,49 @@
+name: Install test
+run-name: Install the published installer on machines without Godot
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, runner: windows-latest, file: windows-x64.exe }
+          - { name: Windows ARM, runner: windows-11-arm, file: windows-arm64.exe }
+          - { name: Mac (Apple Silicon), runner: macos-26, file: macos-arm64.zip }
+          - { name: Mac (Intel), runner: macos-15-intel, file: macos-x64.zip }
+          - { name: Linux, runner: ubuntu-24.04, file: linux-x64.zip }
+          - { name: Linux ARM, runner: ubuntu-24.04-arm, file: linux-arm64.zip }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: Install Godot and Ziva into a new project
+        run: |
+          gh release download -R "$GITHUB_REPOSITORY" -p "*-${{ matrix.file }}"
+          case "${{ matrix.file }}" in *.zip) unzip -q ./*.zip; rm ./*.zip ;; esac
+          installer=$(find . -type f -name 'ziva-agent-installer*' -perm -u+x)
+          "$installer" new --output json "$RUNNER_TEMP/game" | tee result.json || true
+          jq -e '.ok and .result.plan.godot.action == "download"' result.json ||
+            { echo "::error title=install::$(jq -r '.error | "\(.code): \(.message)"' result.json)"; exit 1; }
+  godot-files:
+    name: New Godot version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The newest Godot build keeps the file names the installer downloads
+        run: |
+          gh api 'repos/godotengine/godot-builds/releases?per_page=60' --jq '
+            def names: .tag_name as $tag | [.assets[].name | ltrimstr("Godot_v\($tag)_")
+              | select(test("^(mono_)?(win|linux|macos)") and (contains("dSYM") | not))];
+            map(select(.tag_name | startswith("4."))) | .[0] as $new
+            | (map(select(.prerelease | not)) | .[0]) as $stable
+            | if now - ($new.published_at | fromdate) > 129600 then empty
+              else ($stable | names) - ($new | names) | .[] | "\($new.tag_name) has no \(.)" end' | tee missing.txt
+          [ ! -s missing.txt ] || { echo "::error title=godot::$(paste -sd, missing.txt)"; exit 1; }
