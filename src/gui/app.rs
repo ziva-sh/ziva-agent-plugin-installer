@@ -1,15 +1,16 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eframe::egui;
 
 use super::state::{
-    InstallerState, JobKind, JobRequest, RankedProject, RecentProject, ValidationRequest,
-    WorkerEvent, WorkerPayload, MAX_RECENT_PROJECTS,
+    InstallState, InstallerState, JobKind, JobRequest, RankedProject, RecentProject,
+    ValidationRequest, WorkerEvent, WorkerPayload, MAX_RECENT_PROJECTS,
 };
 use super::theme;
 use super::theme::{CONTROL_HEIGHT, FORM_CONTROL_HEIGHT};
@@ -17,6 +18,7 @@ use super::widgets::{self, Button, ButtonStyle, Field};
 use crate::cli::VERSION;
 use crate::installer::core;
 use crate::installer::godot_projects;
+use crate::installer::report;
 use crate::installer::types::EngineKind;
 use crate::installer::unity;
 
@@ -66,6 +68,10 @@ pub struct InstallerApp {
     jobs: Vec<RunningJob>,
     logo: Option<egui::TextureHandle>,
     startup_error: Option<String>,
+    reporter: Option<(Sender<String>, JoinHandle<()>)>,
+    run_id: String,
+    reported_state: InstallState,
+    install_ended: bool,
     #[cfg(debug_assertions)]
     capture: Option<super::capture::Capture>,
 }
@@ -103,6 +109,10 @@ impl InstallerApp {
             jobs: Vec::new(),
             logo: load_logo(&cc.egui_ctx),
             startup_error,
+            reporter: None,
+            run_id: uuid::Uuid::new_v4().to_string(),
+            reported_state: InstallState::Idle,
+            install_ended: false,
             #[cfg(debug_assertions)]
             capture: super::capture::Capture::from_env(),
         };
@@ -125,7 +135,49 @@ impl InstallerApp {
             app.recent_rx = None;
             app.unity_recent_rx = None;
         }
+        app.reporter = report::server_url().map(|_| start_reporter(&app.executable));
+        app.send_report("installer_opened");
         app
+    }
+
+    fn send_report(&self, step: &str) {
+        let Some((reports, _)) = &self.reporter else {
+            return;
+        };
+        let reached = self.state.reached();
+        let mode = if self.state.is_new_project() {
+            "new"
+        } else {
+            "existing"
+        };
+        let report = serde_json::json!({
+            "runId": self.run_id,
+            "step": step,
+            "installerVersion": VERSION,
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "engine": self.state.engine.as_str(),
+            "mode": (reached != "window").then_some(mode),
+            "reached": reached,
+            "errorCode": self.state.install_error_code,
+        })
+        .to_string();
+        let _ = reports.send(report);
+    }
+
+    fn report_install_end(&mut self) {
+        let state = self.state.install_state;
+        if state == self.reported_state {
+            return;
+        }
+        self.reported_state = state;
+        let step = match state {
+            InstallState::Success => "installer_finished",
+            InstallState::Failed => "installer_failed",
+            InstallState::Idle | InstallState::Installing => return,
+        };
+        self.install_ended = true;
+        self.send_report(step);
     }
 
     fn spawn_job(&mut self, request: JobRequest) {
@@ -142,20 +194,12 @@ impl InstallerApp {
         if self.executable.as_os_str().is_empty() {
             return None;
         }
-        let mut command = Command::new(&self.executable);
-        command
-            .arg("__worker")
-            .arg(request.subcommand)
+        let mut child = worker_command(&self.executable, request.subcommand)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command.spawn().ok()?;
+            .stderr(Stdio::piped())
+            .spawn()
+            .ok()?;
         let stdin = child.stdin.take();
         if let Some(stdout) = child.stdout.take() {
             let tx = self.events_tx.clone();
@@ -1042,6 +1086,41 @@ impl InstallerApp {
     }
 }
 
+fn worker_command(executable: &Path, subcommand: &str) -> Command {
+    let mut command = Command::new(executable);
+    command.arg("__worker").arg(subcommand);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+fn start_reporter(executable: &Path) -> (Sender<String>, JoinHandle<()>) {
+    let mut command = worker_command(executable, "report");
+    let (reports, queued) = channel::<String>();
+    let thread = std::thread::spawn(move || {
+        let mut worker = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .and_then(|child| child.stdin.ok_or_else(|| std::io::Error::other("no input")));
+        for report in queued {
+            let handed_over = match &mut worker {
+                Ok(input) => writeln!(input, "{report}").map_err(|error| error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            if handed_over.is_err() {
+                report::log(&report, &handed_over);
+            }
+        }
+    });
+    (reports, thread)
+}
+
 fn card(ui: &mut egui::Ui, frame: egui::Frame, contents: impl FnOnce(&mut egui::Ui)) {
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -1184,6 +1263,7 @@ impl eframe::App for InstallerApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pump();
+        self.report_install_end();
 
         egui::TopBottomPanel::bottom("footer")
             .frame(egui::Frame::none().fill(theme::BACKGROUND).inner_margin(
@@ -1241,6 +1321,9 @@ impl eframe::App for InstallerApp {
 
 impl Drop for InstallerApp {
     fn drop(&mut self) {
+        if !self.install_ended {
+            self.send_report("installer_closed");
+        }
         if let Some(worker) = self.prefetch.take() {
             drop(worker.stdin);
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -1255,6 +1338,10 @@ impl Drop for InstallerApp {
         for job in &mut self.jobs {
             let _ = job.child.kill();
             let _ = job.child.wait();
+        }
+        if let Some((reports, thread)) = self.reporter.take() {
+            drop(reports);
+            let _ = thread.join();
         }
     }
 }

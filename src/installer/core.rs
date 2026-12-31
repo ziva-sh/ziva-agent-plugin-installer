@@ -804,9 +804,9 @@ fn append_known_godot_paths(list: &mut Vec<String>) {
 }
 
 #[allow(clippy::vec_init_then_push)]
-fn append_steam_godot_paths(list: &mut Vec<String>) {
+pub(super) fn steam_godot_folders() -> Vec<PathBuf> {
     let Some(home) = home_dir() else {
-        return;
+        return Vec::new();
     };
     let mut roots: Vec<PathBuf> = Vec::new();
     #[cfg(target_os = "macos")]
@@ -849,11 +849,19 @@ fn append_steam_godot_paths(list: &mut Vec<String>) {
             }
         }
     }
-    for library in libraries {
-        let directory = library
-            .join("steamapps")
-            .join("common")
-            .join("Godot Engine");
+    libraries
+        .iter()
+        .map(|library| {
+            library
+                .join("steamapps")
+                .join("common")
+                .join("Godot Engine")
+        })
+        .collect()
+}
+
+fn append_steam_godot_paths(list: &mut Vec<String>) {
+    for directory in steam_godot_folders() {
         if cfg!(target_os = "macos") {
             list.push(path_string(
                 &directory

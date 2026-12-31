@@ -161,6 +161,7 @@ pub struct InstallerState {
     pub install_state: InstallState,
     install_message: String,
     pub install_error: String,
+    pub install_error_code: Option<String>,
     pub installed_project_path: String,
     pub installed_godot_path: String,
     pub installed_editor_version: String,
@@ -213,6 +214,7 @@ impl Default for InstallerState {
             install_state: InstallState::Idle,
             install_message: String::new(),
             install_error: String::new(),
+            install_error_code: None,
             installed_project_path: String::new(),
             installed_godot_path: String::new(),
             installed_editor_version: String::new(),
@@ -272,6 +274,8 @@ struct WirePlan {
 
 #[derive(Debug, Default, serde::Deserialize)]
 struct WireInstallResult {
+    #[serde(default)]
+    code: Option<String>,
     #[serde(default)]
     plan: WirePlan,
     #[serde(default)]
@@ -455,6 +459,21 @@ impl InstallerState {
 
     pub fn install_step_label(&self) -> &str {
         &self.install_step
+    }
+
+    pub fn reached(&self) -> String {
+        let project_chosen = match self.mode {
+            ProjectMode::Existing => self.project_validation == ProjectValidation::Valid,
+            ProjectMode::New => !self.project_location.trim().is_empty(),
+        };
+        match self.install_state {
+            InstallState::Idle if project_chosen => "project".to_string(),
+            InstallState::Idle => "window".to_string(),
+            _ => format!(
+                "install_{}",
+                self.install_step.split('/').next().unwrap_or_default()
+            ),
+        }
     }
 
     pub fn install_message(&self) -> &str {
@@ -775,12 +794,14 @@ impl InstallerState {
         let Ok(stdin) = encoded else {
             self.install_state = InstallState::Failed;
             self.install_error = "Could not encode the installation request.".to_string();
+            self.install_error_code = Some("REQUEST_ENCODE_FAILED".to_string());
             return None;
         };
         self.advanced_open = false;
         self.install_state = InstallState::Installing;
         self.install_message = "Resolving installation plan".to_string();
         self.install_error.clear();
+        self.install_error_code = None;
         self.download_active = false;
         self.install_step = if self.is_unity() { "1/4" } else { "1/6" }.to_string();
         let key = match std::mem::take(&mut self.prefetch_install_key) {
@@ -907,6 +928,7 @@ impl InstallerState {
         self.download_active = false;
         self.install_message.clear();
         self.install_error.clear();
+        self.install_error_code = None;
         self.installed_project_path.clear();
         self.installed_godot_path.clear();
         self.installed_editor_version.clear();
@@ -974,6 +996,7 @@ impl InstallerState {
                 self.install_state = InstallState::Success;
                 self.download_active = false;
                 if let Some(result) = &event.result {
+                    self.install_error_code = result.code.clone();
                     self.installed_project_path = result.plan.project_path.clone();
                     self.installed_godot_path = result
                         .plan
@@ -1012,6 +1035,7 @@ impl InstallerState {
                     let code = error.code.as_deref().unwrap_or("INSTALL_FAILED");
                     let message = error.message.as_deref().unwrap_or("Installation failed");
                     self.install_error = format!("{code}: {message}");
+                    self.install_error_code = Some(code.to_string());
                 }
             }
             _ => {}
@@ -1025,6 +1049,11 @@ impl InstallerState {
         }
         self.install_state = InstallState::Failed;
         self.download_active = false;
+        self.install_error_code = Some(if spawn_failed {
+            "WORKER_NOT_STARTED".to_string()
+        } else {
+            "WORKER_EXITED".to_string()
+        });
         self.install_error = if spawn_failed {
             "Could not start the installer core. Reinstall Ziva Installer.".to_string()
         } else if !stderr_tail.trim().is_empty() {

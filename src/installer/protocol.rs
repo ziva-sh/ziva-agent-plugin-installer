@@ -1,6 +1,7 @@
 use std::io::{BufRead, Write};
 
 use super::core;
+use super::report;
 use super::types::*;
 use super::unity;
 
@@ -218,6 +219,9 @@ pub fn run(command: Command) -> u8 {
 }
 
 pub fn run_args(args: &[String]) -> u8 {
+    if args == ["report"] {
+        return report::run(&mut std::io::stdin().lock());
+    }
     let Some(command) = args.first().and_then(|value| Command::parse(value)) else {
         return 2;
     };

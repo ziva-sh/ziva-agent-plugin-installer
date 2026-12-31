@@ -1,6 +1,6 @@
 [package]
 name = "ziva-agent-installer"
-version = "0.4.8"
+version = "0.4.9"
 description = "Ziva Installer"
 authors = ["Ziva.sh"]
 edition = "2021"
@@ -45,12 +45,16 @@ sha2 = "0.10"
 crc32fast = "1"
 # rustls-backed HTTP: no OpenSSL (vendored or system) anywhere in the tree.
 ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+webpki-roots = "1"
 # `deflate` only: the default feature set links bzip2/zstd C libraries.
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
 # zlib-rs inflates the plugin archive about twice as fast as the miniz_oxide default, still pure Rust.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 ruzstd = "0.9"
 tar = { version = "0.4", default-features = false }
+uuid = { version = "1", default-features = false, features = ["std", "v4"] }
 
 # GUI-only dependencies. eframe pulls winit/glow, which dlopen X11/Wayland/EGL at
 # runtime rather than link them, so the binary keeps the Ubuntu 20.04 glibc floor.
@@ -91,4 +95,5 @@ wgpu = { version = "23.0.1", default-features = false, features = ["dx12"] }
 embed-manifest = "1"
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 tempfile = "3"

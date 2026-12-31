@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use sha2::Digest;
 
+use super::certificates;
 use super::types::{progress_write_failed, InstallerError, ProgressSink, ProgressUpdate, Result};
 
 pub const USER_AGENT: &str = concat!("ziva-installer/", env!("CARGO_PKG_VERSION"));
@@ -25,6 +26,7 @@ const CHUNK_WINDOW: u64 = 8;
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .user_agent(USER_AGENT)
+        .tls_config(certificates::tls_config())
         .redirects(MAX_REDIRECTS)
         .timeout_connect(Duration::from_secs(30))
         .timeout_read(Duration::from_secs(DOWNLOAD_READ_TIMEOUT_SECONDS))
@@ -51,6 +53,11 @@ fn describe_http_status(host: &str, status: u16, status_text: &str) -> String {
 }
 
 fn describe_network_error(host: &str, error: &ureq::Error) -> String {
+    if let ureq::Error::Transport(transport) = error {
+        if let Some(refusal) = certificates::refusal(transport) {
+            return format!("could not reach {host}: {refusal}");
+        }
+    }
     let reason = match error {
         ureq::Error::Status(status, response) => {
             return describe_http_status(host, *status, response.status_text())
@@ -103,6 +110,16 @@ pub fn http_get(url: &str, limit: usize, code: &str) -> Result<Vec<u8>> {
         ));
     }
     Ok(body)
+}
+
+pub fn post_report(url: &str, report: &str) -> std::result::Result<(), String> {
+    agent()
+        .post(url)
+        .timeout(Duration::from_secs(15))
+        .set("Content-Type", "application/json")
+        .send_string(report)
+        .map(|_| ())
+        .map_err(|error| describe_network_error(&host_of(url), &error))
 }
 
 pub fn download_file<H: Digest>(

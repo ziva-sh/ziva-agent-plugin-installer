@@ -1,5 +1,4 @@
-- Mac: installs work again if you don't have Godot. The installer now downloads the right Godot 4.8 for Apple Silicon and Intel Macs. Version 0.4.7 stopped with `GODOT_ASSET_NOT_FOUND`.
-- Windows: if another program, such as an antivirus scanner, is holding a new file, the installer waits up to 15 seconds instead of failing.
-- If you have no Godot project yet, the window opens on "New project" with a name and folder filled in.
-- Another project being open in Godot no longer blocks an install.
-- Windows: projects on a network drive now work.
+- Installs now work behind antivirus programs and company networks that inspect secure traffic. The installer trusts the certificates your computer trusts, as your browser does, and still checks every certificate. Version 0.4.8 stopped with "could not reach api.github.com: connection failed".
+- If a certificate is refused, the error now says why.
+- New: the installer window sends an anonymous report when it opens, when an install ends, and when you close it before that, so we can find and fix what goes wrong. A report holds the installer version, your system, Godot or Unity, new or existing project, the step reached, an error code and a random ID that is new each time. It holds no names, emails, file paths or project names. Details: https://ziva.sh/privacy
+- To turn reports off, open Ziva's Settings > General in Godot and set telemetry to "No telemetry" or "Basic system information". The command line never sends reports, so use that if you don't have Ziva yet.

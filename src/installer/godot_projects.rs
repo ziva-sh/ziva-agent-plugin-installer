@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::core::{home_dir, is_file, path_string, project_mtime};
+use super::core::{home_dir, is_file, path_string, project_mtime, steam_godot_folders};
 
 pub fn registered_godot_projects() -> Vec<String> {
     let Some(config) = godot_projects_config_path() else {
@@ -83,6 +83,45 @@ pub fn godot_projects_config_path() -> Option<PathBuf> {
             .unwrap_or_else(|| home.join(".local").join("share"));
         Some(data.join("godot").join("projects.cfg"))
     }
+}
+
+fn godot_settings_dir() -> Option<PathBuf> {
+    if cfg!(any(windows, target_os = "macos")) {
+        return godot_projects_config_path()?.parent().map(PathBuf::from);
+    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(".config")))
+        .map(|config| config.join("godot"))
+}
+
+pub fn usage_telemetry_declined() -> bool {
+    steam_godot_folders()
+        .into_iter()
+        .map(|folder| folder.join("editor_data"))
+        .chain(godot_settings_dir())
+        .any(|folder| usage_telemetry_declined_in(&folder))
+}
+
+fn usage_telemetry_declined_in(folder: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return false;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            name.starts_with("editor_settings-") && name.ends_with(".tres")
+        })
+        .any(|entry| {
+            fs::read_to_string(entry.path()).map_or(true, |settings| {
+                settings.lines().any(|line| {
+                    line.strip_prefix("ziva/telemetry/level = ")
+                        .is_some_and(|level| level.trim() != "\"usage\"")
+                })
+            })
+        })
 }
 
 pub(super) fn register_godot_project(project: &Path) -> std::io::Result<()> {
@@ -243,6 +282,25 @@ mod tests {
             project_display_name("config_version=5", "/Games/fallback-name/"),
             "fallback-name"
         );
+    }
+
+    #[test]
+    fn telemetry_turned_down_in_any_godot_version_is_respected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let setting = |version: &str, level: &str| {
+            fs::write(
+                tmp.path().join(format!("editor_settings-{version}.tres")),
+                format!("[resource]\nziva/telemetry/level = \"{level}\"\n"),
+            )
+            .unwrap();
+        };
+        assert!(!usage_telemetry_declined_in(tmp.path()));
+        setting("4.8", "usage");
+        assert!(!usage_telemetry_declined_in(tmp.path()));
+        for level in ["off", "basic"] {
+            setting("4.7", level);
+            assert!(usage_telemetry_declined_in(tmp.path()), "{level}");
+        }
     }
 
     #[test]
