@@ -2,11 +2,11 @@
 
 [![Install test](https://github.com/ziva-sh/ziva-agent-plugin-installer/actions/workflows/install-test.yml/badge.svg?branch=main)](https://github.com/ziva-sh/ziva-agent-plugin-installer/actions/workflows/install-test.yml)
 
-The Ziva installer is a small app for Windows, macOS and Linux that sets up a Godot project with Ziva, the AI agent for the Godot editor. It finds your copy of Godot or downloads the right one for your computer, opens your project or creates a new one, installs Ziva and opens Godot.
+The Ziva installer sets up Ziva, the AI agent for the Godot editor, on Windows, macOS and Linux. Choose an existing project or create a new one. The installer finds or downloads Godot, installs Ziva and opens the project in Godot.
 
 Download it: https://ziva.sh/download
 
-The installer's source code is public in this repository. Every day a test installs the released files on fresh Windows, Mac and Linux machines that don't have Godot. The badge above shows the latest result.
+This repository contains the installer's source code. Every day we test the published downloads on six fresh machines without Godot: Windows, macOS and Linux, each on x64 and ARM64. The badge covers installation, not whether the Ziva panel opens.
 
 <img src=".github/installer-window.png" width="531" alt="The Ziva installer window with a new Godot project filled in">
 
@@ -21,12 +21,19 @@ The installer's source code is public in this repository. Every day a test insta
 | `.ziva/engines/godot` in your user folder | Godot, only if no suitable copy was found |
 | Start menu, Applications folder or app menu | A Godot shortcut, only for a copy of Godot the installer downloaded |
 | Temporary folder | The downloads, deleted afterwards |
+| `.ziva/installer.log` in your user folder | A local copy of each window report and whether it was sent |
 
-The installer runs without administrator rights. It asks ziva.sh which version of Ziva to install and downloads from GitHub: Ziva from https://github.com/ziva-sh/ziva-agent-plugin-godot and Godot from https://github.com/godotengine/godot. It checks Ziva's SHA-256 and Godot's SHA-512 checksum before unpacking and stops if one is wrong. On a Mac it then removes the "downloaded from the internet" mark from the Ziva folder it installed.
+The installer runs without administrator rights. It asks ziva.sh which version of Ziva to install and downloads from GitHub: Ziva from https://github.com/ziva-sh/ziva-agent-plugin-godot and Godot from https://github.com/godotengine/godot. It checks Ziva's SHA-256 and Godot's SHA-512 before installing the files and stops if either checksum is wrong. On a Mac it then removes the "downloaded from the internet" mark from the Ziva folder it installed.
 
 ## What it sends to us
 
-From version 0.4.9, the window sends an anonymous report when it opens, when an install ends, and when you close it before that. It holds the installer version, your system and processor type, Godot or Unity, new or existing project, the step reached, an error code if there was one, and a random ID that is new each time. It holds no names, emails, file paths or project names. The command line sends no reports, and the window sends none if you turned telemetry down in Ziva's settings in Godot. From version 0.4.10, every install, also from the command line, asks ziva.sh which version of Ziva to install; that request contains the installer version and, like any web request, your IP address. The code is in `src/installer/report.rs` and `src/gui/app.rs`. Details: https://ziva.sh/privacy
+**Window reports.** Since 0.4.9, the installer sends a report when its window opens, when an install ends or if you close the window early. Each report includes the installer version, operating system, processor type, game engine, project type (new or existing), step reached and any error code. A random ID connects reports from the same window. It changes each time you open the installer. Reports contain no names, email addresses, file paths or project names.
+
+**How to opt out.** The command line sends no reports. The window skips reports if it finds **No telemetry** or **Basic system information** in Ziva's **Settings > General**. It checks Godot's usual settings folder and Steam copies. It can miss settings stored elsewhere, including portable copies of Godot.
+
+**Version checks.** Since 0.4.10, both the window and command line ask ziva.sh which version to install, even with telemetry off. The server sees the installer version and your IP address.
+
+You can inspect the reports in `.ziva/installer.log` and the code in `src/installer/report.rs` and `src/gui/app.rs`. Details: https://ziva.sh/privacy
 
 ## Check your download
 
@@ -36,6 +43,8 @@ From version 0.4.9, the window sends an anonymous report when it opens, when an 
 - Every system: compare the file's SHA-256 with the one GitHub shows next to it under Releases.
 
 ## Command line, for scripts and AI agents
+
+Replace `ziva-agent-installer` below with the path to your executable. If you used the install script, run `~/.ziva/bin/ziva-installer` on Linux or macOS, or `& "$env:USERPROFILE\.ziva\bin\ziva-installer.cmd"` in PowerShell.
 
 ```
 ziva-agent-installer new my-game --dry-run --output json
