@@ -8,7 +8,7 @@ use super::archive;
 #[cfg(windows)]
 use super::core::windows_path_locked;
 use super::core::{
-    asset_sha256_digest, compare_digest, dir_empty, fetch_release, find_asset, home_dir, is_dir,
+    asset_sha256_digest, compare_digest, dir_empty, find_asset, find_release, home_dir, is_dir,
     is_file, no_window, path_exists, path_string, remove_macos_quarantine, resolve_project_path,
     temp_path, unique_child, validate_project, FileGuard, TreeGuard,
 };
@@ -17,11 +17,7 @@ use super::core::{line_reports_unity_editor, run_capture, PROCESS_TIMEOUT};
 use super::http;
 use super::types::*;
 
-const UNITY_PLUGIN_REPO: &str = "ziva-sh/ziva-agent-plugin-unity";
-const UNITY_PLUGIN_API: &str =
-    "https://api.github.com/repos/ziva-sh/ziva-agent-plugin-unity/releases/latest";
-pub const UNITY_PLUGIN_RELEASES_API: &str =
-    "https://api.github.com/repos/ziva-sh/ziva-agent-plugin-unity/releases?per_page=100";
+pub const UNITY_PLUGIN_RELEASES_API: &str = "https://ziva.sh/api/releases/unity";
 const MIN_UNITY: (u64, u64) = (6000, 4);
 
 pub fn detect_project_engine(project_path: &str) -> Result<EngineKind> {
@@ -326,19 +322,7 @@ pub fn unity_platform_suffix() -> Result<&'static str> {
 }
 
 fn resolve_unity_plugin(selector: VersionSelector) -> Result<ArtifactPlan> {
-    let api_url = match selector {
-        VersionSelector::Latest => UNITY_PLUGIN_API.to_string(),
-        VersionSelector::Exact(version) => {
-            format!("https://api.github.com/repos/{UNITY_PLUGIN_REPO}/releases/tags/v{version}")
-        }
-    };
-    let release = fetch_release(&api_url, "RELEASE_RESOLUTION_FAILED")?;
-    if release.draft || release.prerelease {
-        return Err(InstallerError::operational(
-            "PLUGIN_VERSION_NOT_FOUND",
-            "plugin release is not a stable published release",
-        ));
-    }
+    let release = find_release(UNITY_PLUGIN_RELEASES_API, selector)?;
     let suffix = unity_platform_suffix()?;
     let asset_name = format!("ziva-unity-{}-{suffix}.zip", release.tag_name);
     let asset = find_asset(&release.assets, &asset_name).ok_or_else(|| {

@@ -1,4 +1,4 @@
-- Installs now work behind antivirus programs and company networks that inspect secure traffic. The installer trusts the certificates your computer trusts, as your browser does, and still checks every certificate. Version 0.4.8 stopped with "could not reach api.github.com: connection failed".
-- If a certificate is refused, the error now says why.
-- New: the installer window sends an anonymous report when it opens, when an install ends, and when you close it before that, so we can find and fix what goes wrong. A report holds the installer version, your system, Godot or Unity, new or existing project, the step reached, an error code and a random ID that is new each time. It holds no names, emails, file paths or project names. Details: https://ziva.sh/privacy
-- To turn reports off, open Ziva's Settings > General in Godot and set telemetry to "No telemetry" or "Basic system information". The command line never sends reports, so use that if you don't have Ziva yet.
+- Fixed: on some networks the installer stopped at the first step with RELEASE_RESOLUTION_FAILED. The likely cause is a GitHub service that answers only 60 requests an hour per network, which a VPN, school or office can use up. The installer no longer uses that service.
+- It now asks ziva.sh which version of Ziva to install, and github.com for Godot. The command line does this too. It still sends no reports.
+- If looking up a version fails, the error now says why and what you can try.
+- When you choose a Ziva version yourself, you can pick from the newest 30.

@@ -765,9 +765,7 @@ impl InstallerApp {
         if self.state.is_loading_plugin_versions() {
             ui.horizontal(|ui| {
                 widgets::spinner(ui, 16.0);
-                ui.label(
-                    egui::RichText::new("Loading releases from GitHub...").color(theme::TEXT_MUTED),
-                );
+                ui.label(egui::RichText::new("Loading versions...").color(theme::TEXT_MUTED));
             });
         }
         if self.state.has_plugin_versions() {

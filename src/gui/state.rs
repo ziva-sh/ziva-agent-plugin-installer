@@ -1067,7 +1067,7 @@ impl InstallerState {
         let Ok(event) = serde_json::from_str::<WireVersionsEvent>(line) else {
             self.active_plugin_versions_key = 0;
             self.plugin_version_load_state = VersionLoadState::Failed;
-            self.plugin_version_error = "GitHub returned an invalid release list.".to_string();
+            self.plugin_version_error = "The list of Ziva versions could not be read.".to_string();
             return;
         };
         match event.kind.as_str() {
@@ -1077,7 +1077,7 @@ impl InstallerState {
                 self.plugin_version_error = event
                     .error
                     .and_then(|error| error.message)
-                    .unwrap_or_else(|| "Could not load plugin releases from GitHub.".to_string());
+                    .unwrap_or_else(|| "Could not load the list of Ziva versions.".to_string());
             }
             "result" => {
                 let Some(result) = event.result else {
@@ -1088,8 +1088,7 @@ impl InstallerState {
                 self.plugin_releases.truncate(MAX_PLUGIN_RELEASES);
                 if self.plugin_releases.is_empty() {
                     self.plugin_version_load_state = VersionLoadState::Failed;
-                    self.plugin_version_error =
-                        "GitHub returned no stable plugin releases.".to_string();
+                    self.plugin_version_error = "The list of Ziva versions is empty.".to_string();
                     return;
                 }
                 self.plugin_version_load_state = VersionLoadState::Loaded;
@@ -1105,7 +1104,7 @@ impl InstallerState {
         self.plugin_version_error = if !stderr_tail.trim().is_empty() {
             stderr_tail.trim().to_string()
         } else {
-            "Could not load plugin releases from GitHub.".to_string()
+            "Could not load the list of Ziva versions.".to_string()
         };
     }
 

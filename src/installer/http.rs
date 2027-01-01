@@ -91,25 +91,98 @@ fn describe_io_error(host: &str, error: &std::io::Error) -> String {
     format!("could not reach {host}: {reason}")
 }
 
-pub fn http_get(url: &str, limit: usize, code: &str) -> Result<Vec<u8>> {
+pub fn http_get(url: &str, limit: usize, lookup: &str) -> Result<Vec<u8>> {
+    read_answer(url, limit, lookup, agent().get(url).call())
+}
+
+pub fn git_tags(repository: &str, prefix: &str, lookup: &str) -> Result<Vec<String>> {
+    let url = format!("{repository}/git-upload-pack");
+    let filter = format!("ref-prefix refs/tags/{prefix}\n");
+    let answer = agent()
+        .post(&url)
+        .set("Git-Protocol", "version=2")
+        .set("Content-Type", "application/x-git-upload-pack-request")
+        .send_string(&format!(
+            "0014command=ls-refs\n0001{:04x}{filter}0000",
+            filter.len() + 4
+        ));
+    let body = read_answer(&url, 1024 * 1024, lookup, answer)?;
+    parse_git_tags(&body).ok_or_else(|| unreadable_answer(lookup, &host_of(&url)))
+}
+
+fn parse_git_tags(body: &[u8]) -> Option<Vec<String>> {
+    let refs = std::str::from_utf8(body).ok()?.strip_suffix("0000")?;
+    refs.lines()
+        .map(|line| Some(line.split_once(" refs/tags/")?.1.to_string()))
+        .collect()
+}
+
+fn read_answer(
+    url: &str,
+    limit: usize,
+    lookup: &str,
+    answer: std::result::Result<ureq::Response, ureq::Error>,
+) -> Result<Vec<u8>> {
     let host = host_of(url);
     let limit = limit.min(MAX_HTTP_METADATA_BYTES);
-    let response = agent().get(url).call().map_err(|error| {
-        InstallerError::operational(code, describe_network_error(&host, &error))
-    })?;
     let mut body = Vec::new();
-    response
+    answer
+        .map_err(|error| lookup_failed(lookup, &host, &error))?
         .into_reader()
         .take(limit as u64 + 1)
         .read_to_end(&mut body)
-        .map_err(|error| InstallerError::operational(code, describe_io_error(&host, &error)))?;
+        .map_err(|error| unreachable(lookup, describe_io_error(&host, &error)))?;
     if body.len() > limit {
-        return Err(InstallerError::operational(
-            code,
-            format!("response from {host} exceeds {} MB", limit / (1024 * 1024)),
-        ));
+        return Err(unreadable_answer(lookup, &host));
     }
     Ok(body)
+}
+
+fn lookup_failed(lookup: &str, host: &str, error: &ureq::Error) -> InstallerError {
+    let reason = describe_network_error(host, error);
+    let (cause, advice) = match error {
+        ureq::Error::Status(403 | 429, _) => (
+            "LIMIT_REACHED",
+            "Too many requests may have come from your network, which happens on a VPN or in a \
+             school or office. Try another network or turn the VPN off, or try again in an hour.",
+        ),
+        ureq::Error::Status(404, _) => (
+            "NOT_FOUND",
+            "If you chose a version yourself, check that it exists.",
+        ),
+        ureq::Error::Status(..) => ("HTTP_ERROR", "Try again in a few minutes."),
+        ureq::Error::Transport(transport) if certificates::refusal(transport).is_some() => (
+            "CERTIFICATE_REFUSED",
+            "Check this computer's date and time, or try another network.",
+        ),
+        ureq::Error::Transport(transport) => match transport.kind() {
+            ureq::ErrorKind::BadHeader
+            | ureq::ErrorKind::BadStatus
+            | ureq::ErrorKind::TooManyRedirects => return unreadable_answer(lookup, host),
+            _ => return unreachable(lookup, reason),
+        },
+    };
+    InstallerError::operational(&format!("{lookup}_{cause}"), format!("{reason}. {advice}"))
+}
+
+fn unreachable(lookup: &str, reason: String) -> InstallerError {
+    InstallerError::operational(
+        &format!("{lookup}_UNREACHABLE"),
+        format!(
+            "{reason}. Check your internet connection. A firewall, antivirus program or VPN can \
+             also block the installer."
+        ),
+    )
+}
+
+pub fn unreadable_answer(lookup: &str, host: &str) -> InstallerError {
+    InstallerError::operational(
+        &format!("{lookup}_ANSWER_INVALID"),
+        format!(
+            "{host} sent an answer the installer cannot read. A Wi-Fi login page or web filter \
+             can cause this. Open https://{host} in your browser, then try again."
+        ),
+    )
 }
 
 pub fn post_report(url: &str, report: &str) -> std::result::Result<(), String> {
@@ -763,5 +836,38 @@ mod tests {
         });
         let error = download_from(port, 7_000).0.unwrap_err();
         assert_eq!(error.code, "DOWNLOAD_FAILED");
+    }
+
+    #[test]
+    fn each_failed_lookup_says_why_in_its_code() {
+        let code = |url: &str| {
+            http_get(url, 1024, "GODOT_RELEASE")
+                .and_then(|body| {
+                    parse_git_tags(&body).ok_or_else(|| unreadable_answer("GODOT_RELEASE", "x"))
+                })
+                .map_err(|error| error.code)
+        };
+        let answer = |status: &'static str, body: &str| {
+            let port = serve(body.into(), move |_| (status, None));
+            code(&format!("http://127.0.0.1:{port}/"))
+        };
+        let failed = |cause: &str| Err(format!("GODOT_RELEASE_{cause}"));
+        assert_eq!(answer("403 Forbidden", ""), failed("LIMIT_REACHED"));
+        assert_eq!(answer("429 Too Many Requests", ""), failed("LIMIT_REACHED"));
+        assert_eq!(answer("404 Not Found", ""), failed("NOT_FOUND"));
+        assert_eq!(answer("502 Bad Gateway", ""), failed("HTTP_ERROR"));
+        assert_eq!(answer("200 OK", "<html>"), failed("ANSWER_INVALID"));
+        assert_eq!(
+            answer("200 OK", &"0".repeat(2048)),
+            failed("ANSWER_INVALID")
+        );
+        assert_eq!(code("http://127.0.0.1:1/"), failed("UNREACHABLE"));
+        assert_eq!(
+            answer(
+                "200 OK",
+                "0042876b refs/tags/4.5-stable\n0044f62f refs/tags/4.5.1-stable\n0000"
+            ),
+            Ok(vec!["4.5-stable".to_string(), "4.5.1-stable".to_string()])
+        );
     }
 }

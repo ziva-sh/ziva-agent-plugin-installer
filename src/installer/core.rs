@@ -18,12 +18,11 @@ const MIN_GODOT: Version = Version {
     minor: 2,
     patch: 0,
 };
-const PLUGIN_REPO: &str = "ziva-sh/ziva-agent-plugin-godot";
-const GODOT_RELEASES_API: &str = "https://api.github.com/repos/godotengine/godot/releases";
-const GODOT_TAG_REFS_API: &str =
-    "https://api.github.com/repos/godotengine/godot/git/matching-refs/tags";
-const PLUGIN_RELEASES_API: &str =
-    "https://api.github.com/repos/ziva-sh/ziva-agent-plugin-godot/releases?per_page=100";
+const GODOT_REPOSITORY: &str = "https://github.com/godotengine/godot";
+const GODOT_CHECKSUMS: &str = "SHA512-SUMS.txt";
+const PLUGIN_RELEASES_API: &str = "https://ziva.sh/api/releases/plugin";
+const PLUGIN_LOOKUP: &str = "PLUGIN_RELEASE";
+const GODOT_LOOKUP: &str = "GODOT_RELEASE";
 const PLUGIN_GODOT_VERSION: &str = "v4.2.0";
 pub(super) const PROCESS_TIMEOUT: Duration = Duration::from_secs(5);
 const SLOW_GODOT_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -40,10 +39,6 @@ pub(super) struct GithubAsset {
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(super) struct GithubRelease {
     pub(super) tag_name: String,
-    #[serde(default)]
-    pub(super) draft: bool,
-    #[serde(default)]
-    pub(super) prerelease: bool,
     #[serde(default)]
     pub(super) assets: Vec<GithubAsset>,
 }
@@ -319,71 +314,35 @@ fn report(progress: ProgressSink<'_>, message: impl Into<String>, step: u8) -> R
 }
 
 pub fn list_plugin_versions(api_url: Option<&str>) -> Result<Vec<String>> {
-    let url = api_url
-        .map(|value| value.to_string())
-        .or_else(|| std::env::var("ZIVA_PLUGIN_RELEASES_API_URL").ok())
+    let releases = fetch_releases(&api_url.map_or_else(plugin_releases_url, str::to_string))?;
+    Ok(releases
+        .iter()
+        .map(|(version, _)| version.to_string())
+        .collect())
+}
+
+fn plugin_releases_url() -> String {
+    std::env::var("ZIVA_PLUGIN_RELEASES_API_URL")
+        .ok()
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| PLUGIN_RELEASES_API.to_string());
-    let body = http::http_get(&url, 16 * 1024 * 1024, "RELEASE_LIST_FAILED")?;
-    let releases: Vec<GithubRelease> = serde_json::from_slice(&body).map_err(|_| {
-        InstallerError::operational("RELEASE_LIST_FAILED", "release list JSON is invalid")
-    })?;
-    let mut versions: Vec<Version> = Vec::new();
-    for release in releases {
-        if release.draft || release.prerelease {
-            continue;
-        }
-        let tag = release.tag_name.trim_start_matches('v');
-        let Some(version) = Version::parse(tag) else {
-            continue;
-        };
-        if !versions.contains(&version) {
-            versions.push(version);
-        }
-    }
-    versions.sort_by(|a, b| b.cmp(a));
-    if versions.is_empty() {
-        return Err(InstallerError::operational(
-            "RELEASE_LIST_EMPTY",
-            "GitHub returned no stable plugin releases",
-        ));
-    }
-    Ok(versions.iter().map(|version| version.to_string()).collect())
+        .unwrap_or_else(|| PLUGIN_RELEASES_API.to_string())
 }
 
 fn resolve_plugin(selector: VersionSelector, source: &ReleaseSource) -> Result<ArtifactPlan> {
-    let custom_source = source.latest_api_url != DEFAULT_PLUGIN_API;
-    let api_url = match selector {
-        VersionSelector::Latest => source.latest_api_url.clone(),
-        VersionSelector::Exact(version) => {
-            if custom_source {
-                source.latest_api_url.clone()
-            } else {
-                format!("https://api.github.com/repos/{PLUGIN_REPO}/releases/tags/v{version}")
-            }
+    let release = match selector {
+        VersionSelector::Exact(_) if source.latest_api_url == DEFAULT_PLUGIN_API => {
+            find_release(&plugin_releases_url(), selector)?
         }
+        VersionSelector::Exact(wanted) => fetch_json::<GithubRelease>(&source.latest_api_url)
+            .map(|release| (release_version(&release) == Some(wanted)).then_some(release))?
+            .ok_or_else(|| {
+                InstallerError::operational(
+                    "PLUGIN_VERSION_NOT_FOUND",
+                    "the staging source does not contain the requested version",
+                )
+            })?,
+        VersionSelector::Latest => fetch_json(&source.latest_api_url)?,
     };
-    let release = fetch_release(&api_url, "RELEASE_RESOLUTION_FAILED")?;
-    if release.draft || release.prerelease {
-        return Err(InstallerError::operational(
-            "PLUGIN_VERSION_NOT_FOUND",
-            "plugin release is not a stable published release",
-        ));
-    }
-    if let (VersionSelector::Exact(wanted), true) = (selector, custom_source) {
-        let actual = Version::parse(release.tag_name.trim_start_matches('v')).ok_or_else(|| {
-            InstallerError::operational(
-                "PLUGIN_VERSION_NOT_FOUND",
-                "the staging source does not contain the requested version",
-            )
-        })?;
-        if actual != wanted {
-            return Err(InstallerError::operational(
-                "PLUGIN_VERSION_NOT_FOUND",
-                "the staging source does not contain the requested version",
-            ));
-        }
-    }
     let suffix = plugin_platform_suffix().ok_or_else(|| {
         InstallerError::validation("PLATFORM_UNSUPPORTED", "unsupported platform")
     })?;
@@ -442,51 +401,44 @@ fn resolve_godot(
         }
     }
     let dotnet = project.is_some_and(|engine| engine.dotnet);
-    let project_patch = match (selector, project) {
+    let version = match (selector, project) {
+        (Some(VersionSelector::Exact(version)), _) => Some(version),
         (None, Some(engine)) => newest_stable_patch(engine)?,
         _ => None,
     };
-    let api_url = match project_patch.map(VersionSelector::Exact).or(selector) {
-        Some(VersionSelector::Exact(version)) => {
-            if version < MIN_GODOT {
-                return Err(InstallerError::validation(
-                    "GODOT_VERSION_UNSUPPORTED",
-                    "Godot 4.2 or later is required",
-                ));
-            }
-            format!(
-                "{GODOT_RELEASES_API}/tags/{}-stable",
-                godot_release_label(version)
-            )
-        }
-        _ => format!("{GODOT_RELEASES_API}/latest"),
-    };
-    let release = fetch_release(&api_url, "RELEASE_RESOLUTION_FAILED")?;
-    godot_download_plan(&release, dotnet)
+    if version.is_some_and(|version| version < MIN_GODOT) {
+        return Err(InstallerError::validation(
+            "GODOT_VERSION_UNSUPPORTED",
+            "Godot 4.2 or later is required",
+        ));
+    }
+    let manifest_url = version.map_or_else(
+        || format!("{GODOT_REPOSITORY}/releases/latest/download/{GODOT_CHECKSUMS}"),
+        |version| godot_release_file(version, GODOT_CHECKSUMS),
+    );
+    let manifest = http::http_get(&manifest_url, 4 * 1024 * 1024, GODOT_LOOKUP)?;
+    godot_download_plan(&String::from_utf8_lossy(&manifest), dotnet)
 }
 
 fn newest_stable_patch(engine: ProjectEngine) -> Result<Option<Version>> {
-    #[derive(serde::Deserialize)]
-    struct GitRef {
-        #[serde(rename = "ref")]
-        name: String,
-    }
-    let url = format!("{GODOT_TAG_REFS_API}/{}.{}", engine.major, engine.minor);
-    let body = http::http_get(&url, 1024 * 1024, "RELEASE_RESOLUTION_FAILED")?;
-    let refs: Vec<GitRef> = serde_json::from_slice(&body).map_err(|_| {
-        InstallerError::operational("RELEASE_RESOLUTION_FAILED", "tag list JSON is invalid")
-    })?;
-    Ok(refs
+    let line = format!("{}.{}", engine.major, engine.minor);
+    Ok(http::git_tags(GODOT_REPOSITORY, &line, GODOT_LOOKUP)?
         .iter()
-        .filter_map(|tag| stable_godot_version(tag.name.strip_prefix("refs/tags/")?))
+        .filter_map(|tag| stable_godot_version(tag))
         .filter(|version| version.major == engine.major && version.minor == engine.minor)
         .max())
 }
 
-fn godot_download_plan(release: &GithubRelease, dotnet: bool) -> Result<GodotPlan> {
-    let version = stable_godot_version(&release.tag_name).ok_or_else(|| {
-        InstallerError::operational("GODOT_RELEASE_INVALID", "release is not stable")
-    })?;
+fn godot_release_file(version: Version, file: &str) -> String {
+    format!(
+        "{GODOT_REPOSITORY}/releases/download/{}-stable/{file}",
+        godot_release_label(version)
+    )
+}
+
+fn godot_download_plan(manifest: &str, dotnet: bool) -> Result<GodotPlan> {
+    let version = manifest_godot_version(manifest)
+        .ok_or_else(|| http::unreadable_answer(GODOT_LOOKUP, &http::host_of(GODOT_REPOSITORY)))?;
     let asset_name = godot_asset_name(
         version,
         std::env::consts::OS,
@@ -494,25 +446,10 @@ fn godot_download_plan(release: &GithubRelease, dotnet: bool) -> Result<GodotPla
         dotnet,
     )
     .ok_or_else(|| InstallerError::validation("PLATFORM_UNSUPPORTED", "unsupported target"))?;
-    let asset = preferred_godot_asset(&release.assets, &asset_name).ok_or_else(|| {
+    let (asset, checksum) = preferred_godot_asset(manifest, &asset_name).ok_or_else(|| {
         InstallerError::operational(
             "GODOT_ASSET_NOT_FOUND",
-            "Godot release has no asset for this platform",
-        )
-    })?;
-    let sums = find_asset(&release.assets, "SHA512-SUMS.txt").ok_or_else(|| {
-        InstallerError::operational("GODOT_CHECKSUM_MISSING", "release has no SHA512-SUMS.txt")
-    })?;
-    let manifest = http::http_get(
-        &sums.browser_download_url,
-        4 * 1024 * 1024,
-        "GODOT_CHECKSUM_FAILED",
-    )?;
-    let manifest = String::from_utf8_lossy(&manifest);
-    let checksum = checksum_from_manifest(&manifest, &asset.name).ok_or_else(|| {
-        InstallerError::operational(
-            "GODOT_CHECKSUM_MISSING",
-            "checksum manifest has no matching asset",
+            format!("Godot {version} has no download with a checksum for this computer"),
         )
     })?;
     let directory = if dotnet {
@@ -529,9 +466,9 @@ fn godot_download_plan(release: &GithubRelease, dotnet: bool) -> Result<GodotPla
     }
     Ok(GodotPlan::Download(GodotDownload {
         version: version.to_string(),
-        asset: asset.name.clone(),
-        download_url: asset.browser_download_url.clone(),
-        checksum_url: sums.browser_download_url.clone(),
+        download_url: godot_release_file(version, &asset),
+        checksum_url: godot_release_file(version, GODOT_CHECKSUMS),
+        asset,
         checksum,
         destination: path_string(&destination),
         executable: path_string(&executable),
@@ -1806,21 +1743,57 @@ fn plugin_platform_suffix() -> Option<&'static str> {
     }
 }
 
-pub(super) fn fetch_release(url: &str, code: &str) -> Result<GithubRelease> {
-    let body = http::http_get(url, 16 * 1024 * 1024, code)?;
+fn fetch_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
+    let body = http::http_get(url, 16 * 1024 * 1024, PLUGIN_LOOKUP)?;
     serde_json::from_slice(&body)
-        .map_err(|_| InstallerError::operational(code, "release JSON is invalid"))
+        .map_err(|_| http::unreadable_answer(PLUGIN_LOOKUP, &http::host_of(url)))
+}
+
+fn release_version(release: &GithubRelease) -> Option<Version> {
+    Version::parse(release.tag_name.trim_start_matches('v'))
+}
+
+fn fetch_releases(url: &str) -> Result<Vec<(Version, GithubRelease)>> {
+    let mut releases: Vec<(Version, GithubRelease)> = fetch_json::<Vec<GithubRelease>>(url)?
+        .into_iter()
+        .filter_map(|release| Some((release_version(&release)?, release)))
+        .collect();
+    releases.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
+    Ok(releases)
+}
+
+pub(super) fn find_release(url: &str, selector: VersionSelector) -> Result<GithubRelease> {
+    fetch_releases(url)?
+        .into_iter()
+        .find(|(version, _)| match selector {
+            VersionSelector::Latest => true,
+            VersionSelector::Exact(wanted) => *version == wanted,
+        })
+        .map(|(_, release)| release)
+        .ok_or_else(|| {
+            InstallerError::operational(
+                "PLUGIN_VERSION_NOT_FOUND",
+                "this version of Ziva does not exist or is too old to install. Choose a newer one.",
+            )
+        })
 }
 
 pub(super) fn find_asset<'a>(assets: &'a [GithubAsset], name: &str) -> Option<&'a GithubAsset> {
     assets.iter().find(|asset| asset.name == name)
 }
 
-fn preferred_godot_asset<'a>(assets: &'a [GithubAsset], name: &str) -> Option<&'a GithubAsset> {
-    find_asset(assets, name).or_else(|| {
+fn preferred_godot_asset(manifest: &str, name: &str) -> Option<(String, String)> {
+    let listed = |name: &str| Some((name.to_string(), checksum_from_manifest(manifest, name)?));
+    listed(name).or_else(|| {
         let (release, _chip) = name.split_once("_macos.")?;
-        find_asset(assets, &format!("{release}_macos.universal.zip"))
+        listed(&format!("{release}_macos.universal.zip"))
     })
+}
+
+fn manifest_godot_version(manifest: &str) -> Option<Version> {
+    let (_, name) = manifest.split_once("Godot_v")?;
+    let (label, _) = name.split_once("-stable_")?;
+    stable_godot_version(&format!("{label}-stable"))
 }
 
 fn preferred_plugin_asset<'a>(
@@ -2963,21 +2936,37 @@ mod tests {
             let file = |flavor: &str, chip: &str| {
                 format!("Godot_v{release}-stable{flavor}_macos.{chip}.zip")
             };
-            let assets: Vec<GithubAsset> = chips
+            let checksum = |name: &str| format!("{:x}", <Sha512 as sha2::Digest>::digest(name));
+            let manifest: String = chips
                 .iter()
                 .flat_map(|chip| [file("", chip), file("_mono", chip)])
-                .map(|name| GithubAsset {
-                    name,
-                    browser_download_url: String::new(),
-                    digest: None,
-                })
+                .map(|name| format!("{}  {name}\n", checksum(&name)))
                 .collect();
+            assert_eq!(manifest_godot_version(&manifest), Some(version));
             for (dotnet, flavor) in [(false, ""), (true, "_mono")] {
                 let name = godot_asset_name(version, "macos", arch, dotnet).unwrap();
-                let found = preferred_godot_asset(&assets, &name).map(|asset| asset.name.clone());
-                assert_eq!(found, expected.map(|chip| file(flavor, chip)));
+                let expected = expected.map(|chip| file(flavor, chip));
+                assert_eq!(
+                    preferred_godot_asset(&manifest, &name),
+                    expected.map(|name| (name.clone(), checksum(&name)))
+                );
             }
         }
+    }
+
+    #[test]
+    fn a_chosen_plugin_version_comes_from_the_release_list() {
+        let find = |selector: &str| {
+            let list = r#"[{"tag_name":"v3.9.0","assets":[]},{"tag_name":"v3.10.0","assets":[]},
+                {"tag_name":"nightly","assets":[]}]"#;
+            let (url, _server) = serve_bytes(list.into(), Duration::ZERO);
+            find_release(&url, VersionSelector::parse(selector).unwrap())
+                .map(|release| release.tag_name)
+                .map_err(|error| error.code)
+        };
+        assert_eq!(find("latest"), Ok("v3.10.0".to_string()));
+        assert_eq!(find("3.9.0"), Ok("v3.9.0".to_string()));
+        assert_eq!(find("3.8.0"), Err("PLUGIN_VERSION_NOT_FOUND".to_string()));
     }
 
     #[test]

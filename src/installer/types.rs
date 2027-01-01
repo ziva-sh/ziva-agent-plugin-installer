@@ -177,7 +177,8 @@ pub struct InstallRequest {
     pub create_launch_entry: bool,
 }
 
-pub const DEFAULT_PLUGIN_API: &str =
+pub const DEFAULT_PLUGIN_API: &str = "https://ziva.sh/api/releases/plugin/latest";
+const INSTALL_SCRIPT_PLUGIN_API: &str =
     "https://api.github.com/repos/ziva-sh/ziva-agent-plugin-godot/releases/latest";
 pub const DEFAULT_PLUGIN_DOWNLOAD: &str =
     "https://github.com/ziva-sh/ziva-agent-plugin-godot/releases/download";
@@ -201,7 +202,7 @@ impl ReleaseSource {
     pub fn from_env() -> Self {
         let mut source = ReleaseSource::default();
         if let Ok(value) = std::env::var("ZIVA_PLUGIN_RELEASE_API_URL") {
-            if !value.is_empty() {
+            if !value.is_empty() && value != INSTALL_SCRIPT_PLUGIN_API {
                 source.latest_api_url = value;
             }
         }

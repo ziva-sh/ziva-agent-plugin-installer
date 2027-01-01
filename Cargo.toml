@@ -1,6 +1,6 @@
 [package]
 name = "ziva-agent-installer"
-version = "0.4.9"
+version = "0.4.10"
 description = "Ziva Installer"
 authors = ["Ziva.sh"]
 edition = "2021"
