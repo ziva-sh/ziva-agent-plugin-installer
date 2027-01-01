@@ -22,11 +22,11 @@ The installer's source code is public in this repository. Every day a test insta
 | Start menu, Applications folder or app menu | A Godot shortcut, only for a copy of Godot the installer downloaded |
 | Temporary folder | The downloads, deleted afterwards |
 
-The installer runs without administrator rights. It looks up and downloads releases from GitHub: Ziva from https://github.com/ziva-sh/ziva-agent-plugin-godot and Godot from https://github.com/godotengine/godot. It checks Ziva's SHA-256 and Godot's SHA-512 checksum before unpacking and stops if one is wrong. On a Mac it then removes the "downloaded from the internet" mark from the Ziva folder it installed.
+The installer runs without administrator rights. It asks ziva.sh which version of Ziva to install and downloads from GitHub: Ziva from https://github.com/ziva-sh/ziva-agent-plugin-godot and Godot from https://github.com/godotengine/godot. It checks Ziva's SHA-256 and Godot's SHA-512 checksum before unpacking and stops if one is wrong. On a Mac it then removes the "downloaded from the internet" mark from the Ziva folder it installed.
 
 ## What it sends to us
 
-From version 0.4.9, the window sends an anonymous report when it opens, when an install ends, and when you close it before that. It holds the installer version, your system and processor type, Godot or Unity, new or existing project, the step reached, an error code if there was one, and a random ID that is new each time. It holds no names, emails, file paths or project names. The command line sends nothing, and the window sends nothing if you turned telemetry down in Ziva's settings in Godot. The code is in `src/installer/report.rs` and `src/gui/app.rs`. Details: https://ziva.sh/privacy
+From version 0.4.9, the window sends an anonymous report when it opens, when an install ends, and when you close it before that. It holds the installer version, your system and processor type, Godot or Unity, new or existing project, the step reached, an error code if there was one, and a random ID that is new each time. It holds no names, emails, file paths or project names. The command line sends no reports, and the window sends none if you turned telemetry down in Ziva's settings in Godot. From version 0.4.10, every install, also from the command line, asks ziva.sh which version of Ziva to install; that request contains the installer version and, like any web request, your IP address. The code is in `src/installer/report.rs` and `src/gui/app.rs`. Details: https://ziva.sh/privacy
 
 ## Check your download
 
